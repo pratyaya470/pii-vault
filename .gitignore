@@ -5,6 +5,7 @@ __pycache__/
 *.sqlite
 *.sqlite3
 *.keyset.json
+.pii_vault_data/
 .env
 .venv/
 venv/
