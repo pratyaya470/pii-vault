@@ -112,3 +112,12 @@ curl -X POST http://127.0.0.1:5000/admin/rotate-keys -H "X-Role: admin"
 ```bash
 pytest -v
 ```
+
+### 6. Deploy Publicly (Render / Railway / Docker)
+
+The repository includes `wsgi.py`, `Procfile`, `render.yaml`, and `Dockerfile` for one-click cloud hosting:
+
+1. Push the latest commit to GitHub (`git push`).
+2. On **Render** (`https://render.com`), click **New + → Blueprint** (or **Web Service**), connect `pratyaya470/pii-vault`, and deploy.
+3. Render uses `render.yaml` (`gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 4`), seeds sample encrypted records on startup, and exposes a permanent `https://<your-app>.onrender.com/` URL.
+

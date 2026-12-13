@@ -85,3 +85,22 @@ def test_api_lifecycle_and_role_enforcement(client: FlaskClient) -> None:
     audit_resp = client.get("/admin/audit-logs", headers={"X-Role": "auditor"})
     assert audit_resp.status_code == 200
     assert len(audit_resp.get_json()["audit_logs"]) >= 4
+
+
+def test_env_dir_and_demo_seeding(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "vault_data"
+    monkeypatch.setenv("PII_VAULT_DIR", str(data_dir))
+    monkeypatch.setenv("PII_VAULT_SEED_DEMO", "1")
+    monkeypatch.delenv("PII_VAULT_KEYSET", raising=False)
+
+    app = create_app()
+    vault: CustomerVault = app.config["VAULT"]
+    try:
+        client = app.test_client()
+        resp = client.get("/customers", headers={"X-Role": "support"})
+        assert resp.status_code == 200
+        customers = resp.get_json()["customers"]
+        assert len(customers) == 2
+        assert customers[0]["email"] == "al***@example.com"
+    finally:
+        vault.close()

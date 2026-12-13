@@ -14,11 +14,32 @@ from pii_vault.masking import Role, parse_role
 
 
 def _load_or_create_keyring(keyset_path: Path) -> KeyRing:
+    if os.environ.get("PII_VAULT_KEYSET"):
+        return KeyRing.from_env("PII_VAULT_KEYSET")
     if keyset_path.exists():
         return KeyRing.load_file(keyset_path)
     keyring = KeyRing.generate("v1")
     keyring.save_file(keyset_path)
     return keyring
+
+
+def _seed_demo_records(vault: CustomerVault) -> None:
+    if vault.dump_raw_rows():
+        return
+    vault.create_customer(
+        full_name="Alice Johnson",
+        email="alice@example.com",
+        ssn="123-45-6789",
+        phone="+1-555-234-5678",
+        actor_role=Role.ADMIN,
+    )
+    vault.create_customer(
+        full_name="Bob Martinez",
+        email="bob.martinez@corp.org",
+        ssn="987-65-4321",
+        phone="+1-555-876-5432",
+        actor_role=Role.ADMIN,
+    )
 
 
 def create_app(vault: CustomerVault | None = None) -> Flask:
@@ -31,6 +52,8 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
         keyset_path = data_dir / "keyset.json"
         keyring = _load_or_create_keyring(keyset_path)
         vault = CustomerVault(data_dir / "vault.db", keyring)
+        if os.environ.get("PII_VAULT_SEED_DEMO", "1") != "0":
+            _seed_demo_records(vault)
 
     app.config["VAULT"] = vault
 
@@ -110,7 +133,7 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
         role = _caller_role()
         payload = request.get_json(silent=True) or {}
         result = vault.rotate_keys(new_version=payload.get("new_version"), actor_role=role)
-        if keyset_path is not None:
+        if keyset_path is not None and not os.environ.get("PII_VAULT_KEYSET"):
             vault.keyring.save_file(keyset_path)
         return jsonify(result), 200
 
@@ -125,4 +148,6 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    create_app().run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("PORT", "5000"))
+    host = os.environ.get("HOST", "0.0.0.0" if "PORT" in os.environ else "127.0.0.1")
+    create_app().run(host=host, port=port, debug=False)

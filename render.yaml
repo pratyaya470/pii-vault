@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: pii-vault
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: PII_VAULT_DIR
+        value: /tmp/pii_vault_data
+      - key: PII_VAULT_SEED_DEMO
+        value: "1"
