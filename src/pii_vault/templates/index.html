@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PII Vault — Field-Level Encryption &amp; Blind Indexing</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 1.25rem 2rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      background: #0b1120;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.875rem; }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .badge {
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 0.35rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-family: var(--mono);
+    }
+    main {
+      max-width: 1200px;
+      margin: 1.5rem auto;
+      padding: 0 1.25rem 3rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 1.25rem;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.15rem;
+    }
+    .card.wide { grid-column: 1 / -1; }
+    .card h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+    }
+    label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 0.25rem;
+    }
+    input, select {
+      width: 100%;
+      padding: 0.5rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.875rem;
+    }
+    button {
+      padding: 0.55rem 0.9rem;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      background: var(--accent);
+      color: #082f49;
+    }
+    button.secondary {
+      background: #334155;
+      color: var(--text);
+    }
+    button.warn {
+      background: var(--warn);
+      color: #451a03;
+    }
+    button:hover { opacity: 0.92; }
+    .btn-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 0.75rem;
+    }
+    .status {
+      margin-top: 0.65rem;
+      font-size: 0.82rem;
+      min-height: 1.2em;
+      color: var(--accent-2);
+    }
+    .status.err { color: var(--danger); }
+    .table-wrap { overflow-x: auto; margin-top: 0.6rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.5rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    td.mono {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      word-break: break-all;
+      max-width: 240px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PII Vault</h1>
+      <p>AES-256-GCM Field Encryption &bull; HMAC-SHA256 Blind Indexing &bull; Dynamic Role Masking</p>
+    </div>
+    <div class="controls">
+      <label for="roleSelect" style="margin:0;">Active Role (`X-Role`):</label>
+      <select id="roleSelect" style="width:auto;" onchange="refreshAll()">
+        <option value="admin">admin (unmasked)</option>
+        <option value="support" selected>support (partial mask)</option>
+        <option value="analyst">analyst (domain only)</option>
+        <option value="auditor">auditor (redacted)</option>
+      </select>
+      <span class="badge" id="keyBadge">Key: ...</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Encrypt &amp; Store Customer</h2>
+      <div class="grid-2">
+        <div>
+          <label for="fullName">Full Name</label>
+          <input id="fullName" value="Bob Martinez" />
+        </div>
+        <div>
+          <label for="email">Email (Blind Indexed)</label>
+          <input id="email" value="bob.martinez@corp.org" />
+        </div>
+        <div>
+          <label for="ssn">SSN (Blind Indexed)</label>
+          <input id="ssn" value="987-65-4321" />
+        </div>
+        <div>
+          <label for="phone">Phone</label>
+          <input id="phone" value="+1-555-876-5432" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button onclick="createCustomer()">Encrypt &amp; Save</button>
+      </div>
+      <div class="status" id="createStatus"></div>
+    </section>
+
+    <section class="card">
+      <h2>2. Blind-Index Search &amp; Key Rotation</h2>
+      <div class="grid-2">
+        <div>
+          <label for="searchType">Field</label>
+          <select id="searchType">
+            <option value="email">Email</option>
+            <option value="ssn">SSN</option>
+          </select>
+        </div>
+        <div>
+          <label for="searchQuery">Query Value</label>
+          <input id="searchQuery" placeholder="alice@example.com or 123456789" value="ALICE@EXAMPLE.COM" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button onclick="searchCustomers()">Search Blind Index</button>
+        <button class="secondary" onclick="loadCustomers()">Show All</button>
+        <button class="warn" onclick="rotateKeys()">Rotate Keys (Admin)</button>
+      </div>
+      <div class="status" id="searchStatus"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>
+        <span>3. Decrypted View (Dynamically Masked for Active Role)</span>
+        <button class="secondary" onclick="loadCustomers()">Refresh</button>
+      </h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Full Name</th><th>Email</th><th>SSN</th><th>Phone</th><th>Key</th><th>Role</th>
+            </tr>
+          </thead>
+          <tbody id="customersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card wide">
+      <h2>
+        <span>4. Raw Database Rows on Disk (Admin Only — Zero Plaintext)</span>
+        <button class="secondary" onclick="loadRawDump()">Inspect Raw DB</button>
+      </h2>
+      <div class="status" id="rawStatus"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>email_enc (AES-256-GCM)</th><th>email_bidx (HMAC-SHA256)</th><th>ssn_enc</th><th>Key</th>
+            </tr>
+          </thead>
+          <tbody id="rawBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card wide">
+      <h2>
+        <span>5. Compliance Audit Trail (Admin / Auditor)</span>
+        <button class="secondary" onclick="loadAuditLogs()">Load Audit Logs</button>
+      </h2>
+      <div class="status" id="auditStatus"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Timestamp</th><th>Action</th><th>Actor Role</th><th>Target ID</th><th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function currentRole() {
+      return document.getElementById("roleSelect").value;
+    }
+
+    function setStatus(id, msg, isErr = false) {
+      const el = document.getElementById(id);
+      el.textContent = msg;
+      el.className = isErr ? "status err" : "status";
+    }
+
+    function esc(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    async function loadHealth() {
+      const res = await fetch("/health");
+      const data = await res.json();
+      document.getElementById("keyBadge").textContent = "Active Key: " + data.active_key_version;
+    }
+
+    function renderCustomers(list) {
+      const body = document.getElementById("customersBody");
+      if (!list.length) {
+        body.innerHTML = '<tr><td colspan="7" style="color:#94a3b8;">No matching records.</td></tr>';
+        return;
+      }
+      body.innerHTML = list.map(c => `
+        <tr>
+          <td class="mono">${esc(c.id.slice(0, 8))}...</td>
+          <td>${esc(c.full_name)}</td>
+          <td>${esc(c.email)}</td>
+          <td>${esc(c.ssn)}</td>
+          <td>${esc(c.phone)}</td>
+          <td class="mono">${esc(c.key_version)}</td>
+          <td class="mono">${esc(c.viewed_as_role)}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function loadCustomers() {
+      const res = await fetch("/customers", { headers: { "X-Role": currentRole() } });
+      const data = await res.json();
+      renderCustomers(data.customers || []);
+    }
+
+    async function createCustomer() {
+      const payload = {
+        full_name: document.getElementById("fullName").value,
+        email: document.getElementById("email").value,
+        ssn: document.getElementById("ssn").value,
+        phone: document.getElementById("phone").value
+      };
+      const res = await fetch("/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Role": currentRole() },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus("createStatus", data.error || "Failed to store customer.", true);
+        return;
+      }
+      setStatus("createStatus", `Encrypted & stored under key ${data.key_version} (id: ${data.id.slice(0, 8)}...)`);
+      await refreshAll();
+    }
+
+    async function searchCustomers() {
+      const field = document.getElementById("searchType").value;
+      const val = document.getElementById("searchQuery").value.trim();
+      const res = await fetch(`/customers/search?${field}=${encodeURIComponent(val)}`, {
+        headers: { "X-Role": currentRole() }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus("searchStatus", data.error || "Search failed.", true);
+        return;
+      }
+      setStatus("searchStatus", `Matched ${data.matches.length} record(s) via ${field} blind index.`);
+      renderCustomers(data.matches);
+      await loadAuditLogs();
+    }
+
+    async function rotateKeys() {
+      const res = await fetch("/admin/rotate-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Role": currentRole() },
+        body: "{}"
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus("searchStatus", data.error || "Key rotation denied.", true);
+        return;
+      }
+      setStatus("searchStatus", `Rotated ${data.rotated} record(s) to ${data.target_version}.`);
+      await refreshAll();
+    }
+
+    async function loadRawDump() {
+      const res = await fetch("/admin/raw-dump", { headers: { "X-Role": currentRole() } });
+      const data = await res.json();
+      const body = document.getElementById("rawBody");
+      if (!res.ok) {
+        setStatus("rawStatus", data.error || "Forbidden.", true);
+        body.innerHTML = "";
+        return;
+      }
+      setStatus("rawStatus", `Showing ${data.rows.length} raw SQLite row(s).`);
+      body.innerHTML = data.rows.map(r => `
+        <tr>
+          <td class="mono">${esc(r.id.slice(0, 8))}...</td>
+          <td class="mono">${esc(r.email_enc)}</td>
+          <td class="mono">${esc(r.email_bidx)}</td>
+          <td class="mono">${esc(r.ssn_enc)}</td>
+          <td class="mono">${esc(r.key_version)}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function loadAuditLogs() {
+      const res = await fetch("/admin/audit-logs", { headers: { "X-Role": currentRole() } });
+      const data = await res.json();
+      const body = document.getElementById("auditBody");
+      if (!res.ok) {
+        setStatus("auditStatus", data.error || "Forbidden.", true);
+        body.innerHTML = "";
+        return;
+      }
+      setStatus("auditStatus", `Loaded ${data.audit_logs.length} audit log event(s).`);
+      body.innerHTML = data.audit_logs.map(l => `
+        <tr>
+          <td class="mono">${esc(l.id)}</td>
+          <td class="mono">${esc(l.timestamp)}</td>
+          <td class="mono">${esc(l.action)}</td>
+          <td class="mono">${esc(l.actor_role)}</td>
+          <td class="mono">${esc(l.target_id ? l.target_id.slice(0, 8) + "..." : "-")}</td>
+          <td>${esc(l.details)}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadHealth(), loadCustomers(), loadRawDump(), loadAuditLogs()]);
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

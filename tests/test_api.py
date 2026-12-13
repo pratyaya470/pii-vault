@@ -25,6 +25,10 @@ def client() -> Generator[FlaskClient, None, None]:
 
 
 def test_api_lifecycle_and_role_enforcement(client: FlaskClient) -> None:
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert b"PII Vault" in dashboard.data
+
     health = client.get("/health")
     assert health.status_code == 200
     assert health.get_json()["active_key_version"] == "v1"

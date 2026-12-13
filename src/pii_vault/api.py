@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, render_template, request
 
 from pii_vault.db import CustomerVault
 from pii_vault.keys import KeyRing
@@ -25,9 +25,11 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
     """Create the Flask application backed by `CustomerVault`."""
     app = Flask(__name__)
 
+    keyset_path: Path | None = None
     if vault is None:
         data_dir = Path(os.environ.get("PII_VAULT_DIR", ".pii_vault_data"))
-        keyring = _load_or_create_keyring(data_dir / "keyset.json")
+        keyset_path = data_dir / "keyset.json"
+        keyring = _load_or_create_keyring(keyset_path)
         vault = CustomerVault(data_dir / "vault.db", keyring)
 
     app.config["VAULT"] = vault
@@ -43,6 +45,10 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
     @app.errorhandler(PermissionError)
     def handle_permission_error(exc: PermissionError) -> tuple[Any, int]:
         return jsonify({"error": str(exc)}), 403
+
+    @app.get("/")
+    def index() -> str:
+        return render_template("index.html")
 
     @app.get("/health")
     def health() -> tuple[Any, int]:
@@ -104,6 +110,8 @@ def create_app(vault: CustomerVault | None = None) -> Flask:
         role = _caller_role()
         payload = request.get_json(silent=True) or {}
         result = vault.rotate_keys(new_version=payload.get("new_version"), actor_role=role)
+        if keyset_path is not None:
+            vault.keyring.save_file(keyset_path)
         return jsonify(result), 200
 
     @app.get("/admin/audit-logs")
